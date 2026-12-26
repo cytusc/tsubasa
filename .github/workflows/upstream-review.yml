@@ -1,5 +1,7 @@
 name: Review upstream
 on:
+  push:
+    branches: [dev]
   workflow_dispatch:
   schedule:
     - cron: '17 4 * * 2'
@@ -20,7 +22,7 @@ jobs:
         run: |
           tag=$(gh api repos/AFK-in-RL/tsubasa/releases/latest --jq .tag_name)
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+$ ]]
-          git fetch --no-tags https://github.com/AFK-in-RL/tsubasa.git "refs/tags/$tag"
-          printf 'Upstream %s (%s)\n' "$tag" "$(git rev-parse FETCH_HEAD^{commit})" >> "$GITHUB_STEP_SUMMARY"
-          git diff --stat "v$(cat upstream.version)" FETCH_HEAD >> "$GITHUB_STEP_SUMMARY"
-          git merge-tree --write-tree HEAD FETCH_HEAD >> "$GITHUB_STEP_SUMMARY"
+          git fetch --no-tags https://github.com/AFK-in-RL/tsubasa.git "refs/tags/v$(cat upstream.version):refs/tsu/base" "refs/tags/$tag:refs/tsu/latest"
+          printf 'Upstream %s (%s)\n' "$tag" "$(git rev-parse refs/tsu/latest^{commit})" >> "$GITHUB_STEP_SUMMARY"
+          git diff --stat refs/tsu/base refs/tsu/latest >> "$GITHUB_STEP_SUMMARY"
+          git merge-tree --write-tree HEAD refs/tsu/latest >> "$GITHUB_STEP_SUMMARY"
