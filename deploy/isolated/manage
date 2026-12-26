@@ -1,0 +1,63 @@
+#!/bin/bash
+set -euo pipefail
+dir=/opt/tsu-perf9
+unit=tsu-perf9.service
+here=$(cd "$(dirname "$0")" && pwd)
+health() {
+    systemctl is-active --quiet "$unit" &&
+    cmp -s "$dir/tsubasa-tun" "/proc/$(systemctl show -p MainPID --value "$unit")/exe" &&
+    ip -n tsu-perf9 link show tsutrial >/dev/null &&
+    ip netns exec tsu-perf9 ss -lunH | grep ':35431 ' >/dev/null
+}
+ready() {
+    for i in {1..15}; do sleep 1; if health; then return 0; fi; done
+    return 1
+}
+stage() {
+    [[ "$2" =~ ^[0-9a-f]{64}$ ]]
+    install -m 700 "$1" "$dir/next"
+    printf '%s  %s\n' "$2" "$dir/next" | sha256sum -c -
+    "$dir/next" -version
+}
+exec 9>/run/lock/tsu-perf9.lock
+flock -n 9
+case ${1:-} in
+    install)
+        test ! -e "$dir"
+        test ! -e "/etc/systemd/system/$unit"
+        test -s "$4" && test -s "$5" || exit 1
+        install -d -m 700 "$dir"
+        stage "$2" "$3"
+        mv "$dir/next" "$dir/tsubasa-tun"
+        install -m 600 "$4" "$dir/uplink"
+        install -m 600 "$5" "$dir/server.env"
+        install -m 700 "$here/server" "$dir/server"
+        install -m 644 "$here/$unit" /etc/systemd/system/
+        systemctl daemon-reload
+        systemctl start "$unit"
+        ready || { systemctl stop "$unit"; exit 1; }
+        systemctl enable "$unit" ;;
+    update|rollback)
+        if [[ $1 == update ]]; then
+            stage "$2" "$3"
+        else
+            cp -p "$dir/previous" "$dir/next"
+        fi
+        cp -p "$dir/tsubasa-tun" "$dir/restore"
+        mv -f "$dir/next" "$dir/tsubasa-tun"
+        if systemctl restart "$unit" && ready; then
+            mv -f "$dir/restore" "$dir/previous"
+        else
+            mv -f "$dir/restore" "$dir/tsubasa-tun"
+            systemctl restart "$unit"
+            ready
+            exit 1
+        fi ;;
+    status) health; "$dir/tsubasa-tun" -version ;;
+    uninstall)
+        systemctl disable --now "$unit"
+        test ! -e /run/netns/tsu-perf9
+        rm -f "/etc/systemd/system/$unit" "$dir"/{server,tsubasa-tun,previous,restore,next}
+        systemctl daemon-reload ;;
+    *) echo "install FILE SHA256 UPLINK ENV | update FILE SHA256 | rollback | status | uninstall"; exit 2 ;;
+esac

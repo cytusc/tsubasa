@@ -396,8 +396,12 @@ func newConn(cfg Config) *Conn {
 	c.ackThresh, c.ackDelay = ackEvery, cfg.MaxAckDelay
 	c.look()
 	if r := cfg.Resume; r != nil {
-		hint := *r
-		c.history = &hint
+		if enabled.deferredHistory {
+			hint := *r
+			c.history = &hint
+		} else {
+			c.path.Resume(*r)
+		}
 		c.loss.remember(max(r.Seen, r.Loss))
 	}
 	return c
@@ -1414,7 +1418,7 @@ func (c *Conn) sendAll(now time.Time) {
 	c.turn = c.list(c.turn[:0])
 	c.queueWindowUpdates(now)
 	c.ceiling = 0
-	if !c.cfg.Client && c.pv.SRTT >= longPath {
+	if enabled.guard && !c.cfg.Client && c.pv.SRTT >= longPath {
 		c.guard.observe(now, c.pv, c.meter.RepairBytes, c.sentBytes)
 		c.ceiling = c.guard.limit(c.pv)
 	}
@@ -1522,7 +1526,7 @@ func (c *Conn) sendPacket(now time.Time, maxPacket int, withData bool) (bool, bo
 		if rep = c.stripeOwing(); rep == nil && c.probesDue > 0 {
 			rep = c.stripeProbe(now)
 		}
-		if rep != nil && c.mayYield(rep, maxPacket) {
+		if enabled.yield && rep != nil && c.mayYield(rep, maxPacket) {
 			rep = nil
 		}
 		if rep != nil {
@@ -1773,11 +1777,13 @@ func (c *Conn) queueWindowUpdates(now time.Time) {
 		consumed += s.consumedTotal()
 		if !s.resetSent && !s.resetRecv {
 			c.backlog += s.finOff() - s.sendNext
-			c.considerReply(s)
+			if enabled.interactive {
+				c.considerReply(s)
+			}
 		}
 		s.readerPace(now, rtt)
 		s.step = renew
-		if c.cfg.Client && c.pv.SRTT >= longPath && s.consumed > s.said {
+		if enabled.earlyCredit && c.cfg.Client && c.pv.SRTT >= longPath && s.consumed > s.said {
 			// Refresh heardAt earlier for an active reader behind a gap.
 			// Never raise the advertised window or grant credit to a stalled reader.
 			s.step = min(renew, max(s.window()/16, 64<<10))

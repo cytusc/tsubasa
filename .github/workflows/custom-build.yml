@@ -1,0 +1,43 @@
+name: Custom kernel candidate
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        required: true
+        description: Candidate version without v
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      GOFLAGS: -mod=readonly -pgo=off
+      TSUI_CORE_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tsubasa
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tsubasa/go.mod
+          cache-dependency-path: tsubasa/go.sum
+      - run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(-perf\.[0-9]+)$ ]]
+          test "${VERSION%-perf.*}" = "$(cat tsubasa/upstream.version)"
+
+      - working-directory: tsubasa
+        run: |
+          go test ./internal/cc ./internal/stream ./relay
+          go vet ./internal/cc ./internal/stream ./relay
+          bash deploy/build-release.sh "$VERSION" linux/amd64 linux/arm64
+          cd dist
+          sha256sum -c "SHA256SUMS-$VERSION"
+          printf 'source=%s\ntransport=%s\n' "$GITHUB_SHA" "$(git -C ../../tsubasa rev-parse HEAD)" > commits.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tsubasa-${{ inputs.version }}
+          path: tsubasa/dist/
+          if-no-files-found: error
