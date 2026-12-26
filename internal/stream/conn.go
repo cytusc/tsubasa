@@ -180,10 +180,13 @@ const (
 
 // Conn is one end of a connection.
 type Conn struct {
-	guard   sendGuard
-	ceiling float64
-	meter   meter
-	cfg     Config
+	guard      sendGuard
+	ceiling    float64
+	history    *cc.Resume
+	reply      *Stream
+	replyAfter uint64
+	meter      meter
+	cfg        Config
 
 	in     inbox
 	wake   chan struct{}
@@ -393,7 +396,8 @@ func newConn(cfg Config) *Conn {
 	c.ackThresh, c.ackDelay = ackEvery, cfg.MaxAckDelay
 	c.look()
 	if r := cfg.Resume; r != nil {
-		c.path.Resume(*r)
+		hint := *r
+		c.history = &hint
 		c.loss.remember(max(r.Seen, r.Loss))
 	}
 	return c
@@ -1418,6 +1422,7 @@ func (c *Conn) sendAll(now time.Time) {
 	defer func() {
 		c.flush(now)
 		c.wakeWriters()
+		c.reply = nil
 		clear(c.turn)
 		c.turn = c.turn[:0]
 	}()
@@ -1439,6 +1444,10 @@ func (c *Conn) sendAll(now time.Time) {
 	// burst shorter than the path's worth measures how fast it was sent, not
 	// how fast the path is. The path's account is told what there is
 	// (cc.Estimator.Offer), and takes what is sent now for what it is.
+	c.offerHistory()
+	if c.backlog <= maxShortBurst || c.pv.ProbeRTT {
+		c.reply = nil
+	}
 	c.limited = c.path.Offer(int(min(waiting, 1<<30)), now)
 	mp := c.cfg.MaxPacket()
 	if mp < minPacketBytes {
@@ -1512,6 +1521,9 @@ func (c *Conn) sendPacket(now time.Time, maxPacket int, withData bool) (bool, bo
 	if withData {
 		if rep = c.stripeOwing(); rep == nil && c.probesDue > 0 {
 			rep = c.stripeProbe(now)
+		}
+		if rep != nil && c.mayYield(rep, maxPacket) {
+			rep = nil
 		}
 		if rep != nil {
 			seed, sym = c.stripeRepair(rep)
@@ -1761,6 +1773,7 @@ func (c *Conn) queueWindowUpdates(now time.Time) {
 		consumed += s.consumedTotal()
 		if !s.resetSent && !s.resetRecv {
 			c.backlog += s.finOff() - s.sendNext
+			c.considerReply(s)
 		}
 		s.readerPace(now, rtt)
 		s.step = renew
@@ -1841,6 +1854,14 @@ func (c *Conn) fill(b []byte, maxPacket int, frames []sentFrame) ([]byte, []sent
 		c.ctrl = c.ctrl[1:]
 	}
 	b, frames = c.fillDatagrams(b, maxPacket, frames)
+	if s := c.reply; s != nil {
+		c.reply = nil
+		before := len(b)
+		b, frames = c.fillStream(s, b, maxPacket, frames)
+		if len(b) > before {
+			c.replyAfter = c.pn + 8
+		}
+	}
 	ss := c.turn
 	if len(ss) == 0 {
 		ss = c.list(nil)
