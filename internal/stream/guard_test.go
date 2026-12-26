@@ -59,6 +59,32 @@ func TestGuardEvidence(t *testing.T) {
 	}
 }
 
+func TestGuardBulkLimit(t *testing.T) {
+	g := sendGuard{budget: initialBudget, confirmed: initialBudget, clean: 2}
+	v := cc.View{MinRTT: longPath, SRTT: longPath}
+	if g.bulkLimit(v, true) != 1.55*initialBudget || g.bulkLimit(v, false) != initialBudget {
+		t.Fatal("unexpected ceiling for a wide or narrow peer")
+	}
+	for _, change := range []func(*cc.View){
+		func(p *cc.View) { p.SRTT += 31 * time.Millisecond },
+		func(p *cc.View) { p.Queue = 31 * time.Millisecond },
+		func(p *cc.View) { p.Stood = 16 * time.Millisecond },
+		func(p *cc.View) { p.MinRTT = 0 },
+		func(p *cc.View) { p.ProbeRTT = true },
+		func(p *cc.View) { p.LimitedUntil = 1 },
+	} {
+		p := v
+		change(&p)
+		if g.bulkLimit(p, true) != initialBudget {
+			t.Fatalf("unsafe increase with %+v", p)
+		}
+	}
+	g.clean = 1
+	if g.bulkLimit(v, true) != initialBudget {
+		t.Fatal("unconfirmed delivery")
+	}
+}
+
 func TestGuardWindowAndReset(t *testing.T) {
 	c := newConn(Config{Client: true})
 	c.pv.SRTT = longPath

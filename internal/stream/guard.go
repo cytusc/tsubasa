@@ -73,6 +73,18 @@ func (g *sendGuard) observe(now time.Time, v cc.View, repairs, sent uint64) {
 	}
 }
 
+// Two healthy delivery intervals on an unqueued path justify a larger step.
+// Losing the evidence immediately restores the ordinary ceiling.
+func (g *sendGuard) bulkLimit(v cc.View, wide bool) float64 {
+	ceiling := g.limit(v)
+	if !wide || ceiling == 0 || g.clean < 2 || g.confirmed < .8*ceiling ||
+		v.ProbeRTT || v.MinRTT <= 0 || v.LimitedUntil != 0 || v.SRTT > v.MinRTT+30*time.Millisecond ||
+		v.Queue > 30*time.Millisecond || v.Stood > 15*time.Millisecond {
+		return ceiling
+	}
+	return min(2*ceiling, 1.55*g.confirmed)
+}
+
 func (g *sendGuard) limit(v cc.View) float64 {
 	if g.budget == 0 {
 		return 0

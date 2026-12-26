@@ -1733,7 +1733,7 @@ func (c *Conn) sendAll(now time.Time) {
 		c.ceiling = 0
 		if enabled.guard && !c.cfg.Client && c.pv.SRTT >= longPath {
 			c.guard.observe(now, c.pv, c.guardRepairs, c.guardSent)
-			c.ceiling = c.guard.limit(c.pv)
+			c.ceiling = c.guard.bulkLimit(c.pv, c.peerWindow >= defaultStreamWindow && c.reads312())
 		}
 	})
 	c.queueAckFrequency()
