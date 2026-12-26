@@ -63,7 +63,7 @@ func TestGuardWindowAndReset(t *testing.T) {
 	c := newConn(Config{Client: true})
 	c.pv.SRTT = longPath
 	s := newStream(c, 1, "", true)
-	c.turn = []*Stream{s}
+	c.streams = map[uint64]*Stream{1: s}
 	now := time.Now()
 	s.consumed, s.recvHigh, s.recvNext = 512<<10, 512<<10, 512<<10
 	c.connRecvd = s.consumed

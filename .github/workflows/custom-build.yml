@@ -14,7 +14,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      VERSION: ${{ inputs.version || '310.34-perf.10' }}
+      VERSION: ${{ inputs.version || '312.25-perf.1' }}
       GOFLAGS: -mod=readonly -pgo=off
       TSUI_CORE_ONLY: '1'
     steps:

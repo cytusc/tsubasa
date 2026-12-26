@@ -11,7 +11,7 @@ import (
 func TestInteractiveHistoryFollowsFirstBulk(t *testing.T) {
 	a, b := cc.New(), cc.New()
 	active := a
-	c := newConn(Config{Path: func() *cc.Estimator { return active }, Resume: &cc.Resume{MinRTT: longPath, Bandwidth: 10e6}})
+	c := newConn(Config{Paths: func(room []Path) ([]Path, int) { return OnePath(active)(room) }, Resume: &cc.Resume{MinRTT: longPath, Bandwidth: 10e6}})
 	c.offerHistory()
 	active = b
 	c.look()
@@ -33,7 +33,7 @@ func TestInteractiveCompetesWithBulk(t *testing.T) {
 	bulk, short := newStream(c, 1, "", false), newStream(c, 3, "", false)
 	bulk.sendQ.push(make([]byte, 512<<10))
 	short.sendQ.push(make([]byte, 4096))
-	c.turn = []*Stream{bulk, short}
+	c.streams = map[uint64]*Stream{1: bulk, 3: short}
 	c.queueWindowUpdates(time.Now())
 	if c.reply != short {
 		t.Fatal("missed short response")

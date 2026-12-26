@@ -6,7 +6,7 @@ import (
 )
 
 func TestPerf6Wait(t *testing.T) {
-	var c Conn
+	c := newConn(Config{})
 	now := time.Now()
 	c.pv.Window = 10000
 	c.nextSend = now.Add(5 * time.Millisecond)

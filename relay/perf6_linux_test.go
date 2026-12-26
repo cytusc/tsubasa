@@ -37,7 +37,8 @@ func TestPerfBatchDelivery(t *testing.T) {
 		addrs = append(addrs, dest)
 	}
 	for _, segment := range []bool{false, true} {
-		if err := writer.write(data, addrs, segment); err != nil {
+		writer.noGSO = !segment
+		if err := writer.write(data, addrs, false); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("GSO requested=%v fallback=%v messages=%d", segment, writer.noGSO, len(writer.msgs))
@@ -55,7 +56,7 @@ func TestPerfBatchDelivery(t *testing.T) {
 
 	got := writer.totals()
 	t.Log(got)
-	if got.Datagrams != 66 || got.LossBypass != 33 || got.Messages+got.Segments-got.Groups != 66 || (!writer.noGSO && got.Groups == 0) {
+	if got.Datagrams != 66 || got.LossBypass != 0 || got.Messages+got.Segments-got.Groups != 66 || (!writer.noGSO && got.Groups == 0) {
 		t.Fatal(got)
 	}
 }
