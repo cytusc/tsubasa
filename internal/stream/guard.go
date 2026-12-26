@@ -73,16 +73,27 @@ func (g *sendGuard) observe(now time.Time, v cc.View, repairs, sent uint64) {
 	}
 }
 
-// Two healthy delivery intervals on an unqueued path justify a larger step.
-// Losing the evidence immediately restores the ordinary ceiling.
+// bulkLimit is an extra ceiling. Zero leaves pacing, cwnd and Reserve intact.
 func (g *sendGuard) bulkLimit(v cc.View, wide bool) float64 {
 	ceiling := g.limit(v)
-	if !wide || ceiling == 0 || g.clean < 2 || g.confirmed < .8*ceiling ||
-		v.ProbeRTT || v.MinRTT <= 0 || v.LimitedUntil != 0 || v.SRTT > v.MinRTT+30*time.Millisecond ||
+	if !wide || ceiling == 0 || v.ProbeRTT || v.Overdriven || v.Knee != 0 ||
+		v.MinRTT <= 0 || v.SRTT > v.MinRTT+30*time.Millisecond ||
 		v.Queue > 30*time.Millisecond || v.Stood > 15*time.Millisecond {
 		return ceiling
 	}
-	return min(2*ceiling, 1.55*g.confirmed)
+	// Loss below capacity also generates FEC work. Do not count the two
+	// as independent congestion signals when the path's own loss explains
+	// what is seen at speed. A resume hint alone is not a fresh sample.
+	if v.LossKnown && v.LossBelow >= .05 {
+		if v.Fated >= 128 && v.LossAt <= v.LossBelow+.03 {
+			return 0
+		}
+		return ceiling
+	}
+	if g.clean >= 2 && g.confirmed >= .8*ceiling && v.LimitedUntil == 0 {
+		return min(2*ceiling, 1.55*g.confirmed)
+	}
+	return ceiling
 }
 
 func (g *sendGuard) limit(v cc.View) float64 {

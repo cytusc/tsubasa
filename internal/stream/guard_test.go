@@ -59,6 +59,31 @@ func TestGuardEvidence(t *testing.T) {
 	}
 }
 
+func TestGuardLossBelowCapacity(t *testing.T) {
+	g := sendGuard{budget: initialBudget / 2}
+	v := cc.View{MinRTT: longPath, SRTT: longPath, Fated: 512, LossKnown: true, LossBelow: .16, LossAt: .17}
+	if g.bulkLimit(v, true) != 0 || g.bulkLimit(v, false) != g.budget {
+		t.Fatal("baseline loss should only release a wide peer")
+	}
+	for _, change := range []func(*cc.View){
+		func(p *cc.View) { p.LossKnown = false },
+		func(p *cc.View) { p.LossAt = .21 },
+		func(p *cc.View) { p.Fated = 127 },
+		func(p *cc.View) { p.Overdriven = true },
+		func(p *cc.View) { p.Knee = 1 },
+		func(p *cc.View) { p.Queue = 31 * time.Millisecond },
+		func(p *cc.View) { p.Stood = 16 * time.Millisecond },
+		func(p *cc.View) { p.SRTT += 31 * time.Millisecond },
+		func(p *cc.View) { p.ProbeRTT = true },
+	} {
+		p := v
+		change(&p)
+		if g.bulkLimit(p, true) != g.budget {
+			t.Fatalf("missing fallback with %+v", p)
+		}
+	}
+}
+
 func TestGuardBulkLimit(t *testing.T) {
 	g := sendGuard{budget: initialBudget, confirmed: initialBudget, clean: 2}
 	v := cc.View{MinRTT: longPath, SRTT: longPath}
