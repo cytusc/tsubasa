@@ -37,6 +37,7 @@ import (
 
 // Config sets up one end of a connection.
 type Config struct {
+	BatchStats func() BatchCounts
 	// Client opens streams; the other end accepts them. (Stream numbers: odd
 	// from the client, even from the server.)
 	Client bool
@@ -179,7 +180,10 @@ const (
 
 // Conn is one end of a connection.
 type Conn struct {
-	cfg Config
+	guard   sendGuard
+	ceiling float64
+	meter   meter
+	cfg     Config
 
 	in     inbox
 	wake   chan struct{}
@@ -746,6 +750,9 @@ func (c *Conn) run() {
 	for {
 		select {
 		case <-c.in.ready:
+			if Perf6 {
+				c.meter.woke(time.Now(), false)
+			}
 			c.turns[0]++
 			// All that waits was here by now: the clock read again would only
 			// add to a packet's round trip the time the others took.
@@ -771,13 +778,25 @@ func (c *Conn) run() {
 				next++
 			}
 		case <-c.wake:
+			if Perf6 {
+				c.meter.woke(time.Now(), false)
+			}
 			c.turns[2]++
 		case <-c.pingReq:
+			if Perf6 {
+				c.meter.woke(time.Now(), false)
+			}
 			c.turns[2]++
 			c.pingDue = true
 		case r := <-c.dumpReq:
+			if Perf6 {
+				c.meter.woke(time.Now(), false)
+			}
 			r <- c.dump(time.Now())
 		case <-t.C:
+			if Perf6 {
+				c.meter.woke(time.Now(), true)
+			}
 			c.turns[1]++
 		case <-c.done:
 			return
@@ -793,6 +812,9 @@ func (c *Conn) run() {
 		} else if now.Sub(c.trimmed) >= time.Second {
 			c.spare.trim()
 			c.trimmed, c.most = now, c.most/2
+		}
+		if Perf6 {
+			c.sample(time.Now())
 		}
 		t.Reset(c.nextDeadline(time.Now()))
 	}
@@ -1119,6 +1141,7 @@ func (c *Conn) look() {
 		// counted before stands in for them: a first response on a path
 		// the tunnel has found to lose a fifth is sized for that.
 		c.path, c.fated, c.lostSeen = p, v.Fated, v.Lost
+		c.guard = sendGuard{}
 		if loss, ok := p.Loss(); ok && c.loss.seen == 0 {
 			c.loss.remember(loss)
 		}
@@ -1274,7 +1297,8 @@ func (c *Conn) nextDeadline(now time.Time) time.Duration {
 		consider(c.lastEliciting.Add(c.pto()))
 	}
 	mp := c.cfg.MaxPacket()
-	if c.wantSend() && c.windowOpen(mp) {
+	want := c.wantSend()
+	if want && c.windowOpen(mp) {
 		consider(c.paceWake())
 	}
 	d := next.Sub(now)
@@ -1288,6 +1312,9 @@ func (c *Conn) nextDeadline(now time.Time) time.Duration {
 		// lasted. It looks again a little later instead; nothing tells it
 		// when a packet can go.
 		d = noPacketPoll
+	}
+	if Perf6 {
+		c.beginWait(now, d, want, mp)
 	}
 	return d
 }
@@ -1380,7 +1407,13 @@ func (c *Conn) wantSend() bool {
 }
 
 func (c *Conn) sendAll(now time.Time) {
+	c.turn = c.list(c.turn[:0])
 	c.queueWindowUpdates(now)
+	c.ceiling = 0
+	if !c.cfg.Client && c.pv.SRTT >= longPath {
+		c.guard.observe(now, c.pv, c.meter.RepairBytes, c.sentBytes)
+		c.ceiling = c.guard.limit(c.pv)
+	}
 	c.queueAckFrequency()
 	defer func() {
 		c.flush(now)
@@ -1411,7 +1444,6 @@ func (c *Conn) sendAll(now time.Time) {
 	if mp < minPacketBytes {
 		return
 	}
-	c.turn = c.list(c.turn[:0])
 	for i := 0; i < 1024; i++ {
 		c.reporting()
 		probe := c.probesDue > 0
@@ -1585,6 +1617,7 @@ func (c *Conn) sendPacket(now time.Time, maxPacket int, withData bool) (bool, bo
 		rep.poke = max(rep.poke-1, 0)
 		rep.repFly++
 		c.repairsSent++
+		c.meter.RepairBytes += uint64(len(sym))
 	} else if isMember {
 		c.stripeAdd(of, p, b, own, must)
 	}
@@ -1606,6 +1639,9 @@ func (c *Conn) sendPacket(now time.Time, maxPacket int, withData bool) (bool, bo
 		c.burstLeft -= len(b)
 	} else if rep != nil {
 		rate = max(rate, rep.burstRate) // and the repairs of such a burst are of it
+	}
+	if c.ceiling > 0 && c.burstLeft <= 0 && !c.pv.ProbeRTT {
+		rate = min(rate, c.ceiling)
 	}
 	if rate > 0 {
 		gap := time.Duration(float64(wire) / rate * float64(time.Second))
@@ -1715,15 +1751,9 @@ func (c *Conn) queueWindowUpdates(now time.Time) {
 	c.backlog = 0
 	rtt := c.rtt()
 	renew := max(c.free()/windowStep, 1) // by the last turn's count of what was read: no more than now
-	c.mu.Lock()
-	ss := make([]*Stream, 0, len(c.streams))
-	for _, s := range c.streams {
-		ss = append(ss, s)
-	}
-	c.mu.Unlock()
 	var consumed uint64
 	var resets []*Stream
-	for _, s := range ss {
+	for _, s := range c.turn {
 		s.mu.Lock()
 		if s.wantReset && !s.resetSent {
 			resets = append(resets, s)
@@ -1734,6 +1764,11 @@ func (c *Conn) queueWindowUpdates(now time.Time) {
 		}
 		s.readerPace(now, rtt)
 		s.step = renew
+		if c.cfg.Client && c.pv.SRTT >= longPath && s.consumed > s.said {
+			// Refresh heardAt earlier for an active reader behind a gap.
+			// Never raise the advertised window or grant credit to a stalled reader.
+			s.step = min(renew, max(s.window()/16, 64<<10))
+		}
 		if limit := s.recvLimit(); !s.finRecv && !s.resetRecv && !s.resetSent && (limit >= s.recvMax+s.window()/windowStep || s.consumed >= s.said+s.step) {
 			s.recvMax, s.said = max(s.recvMax, limit), s.consumed
 			c.ctrl = append(c.ctrl, ctrlFrame{typ: fMaxData, id: s.id, max: s.recvMax})

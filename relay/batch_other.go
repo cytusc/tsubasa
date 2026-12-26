@@ -4,7 +4,12 @@
 
 package relay
 
-import "net"
+import (
+	rstream "github.com/AFK-in-RL/tsubasa/internal/stream"
+	"net"
+)
+
+func (b *batchWriter) totals() rstream.BatchCounts { return rstream.BatchCounts{} }
 
 // batchWriter is Linux's sendmmsg; elsewhere there is none and datagrams go
 // one at a time.

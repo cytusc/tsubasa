@@ -184,6 +184,9 @@ func (s *Stream) Close() error {
 	return nil
 }
 
+// Abort reports a failed local relay immediately, even if no more data arrives.
+func (s *Stream) Abort() { s.Reset(resetStopped) }
+
 // Reset aborts the stream both ways; the peer's end fails with ErrReset.
 func (s *Stream) Reset(code byte) {
 	s.mu.Lock()
@@ -295,6 +298,7 @@ func (s *Stream) consumedTotal() uint64 { return s.consumed }
 func (s *Stream) writeOffLocked() {
 	s.consumed = max(s.consumed, s.recvHigh)
 	s.segs = nil
+	s.sendQ.reset() // a reset stream will never transmit queued data
 }
 
 // recvLimit is how far the peer may send: the stream's window beyond what

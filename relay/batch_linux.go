@@ -7,6 +7,7 @@ package relay
 import (
 	"encoding/binary"
 	"errors"
+	rstream "github.com/AFK-in-RL/tsubasa/internal/stream"
 	"net"
 	"unsafe"
 
@@ -31,11 +32,12 @@ import (
 // as quic-go keeps its own near 10), and only full-size datagrams -- data --
 // go in them: repairs, acknowledgements and short packets each go alone.
 type batchWriter struct {
-	v4    *ipv4.PacketConn
-	v6    *ipv6.PacketConn
-	msgs  []ipv4.Message
-	oob   []byte // segment-size control messages, one per message that needs one
-	noGSO bool   // the socket refused segmentation: plain messages from now on
+	counts rstream.BatchCounts
+	v4     *ipv4.PacketConn
+	v6     *ipv6.PacketConn
+	msgs   []ipv4.Message
+	oob    []byte // segment-size control messages, one per message that needs one
+	noGSO  bool   // the socket refused segmentation: plain messages from now on
 	// refused is why, until the caller has logged it (takeRefusal).
 	refused error
 
@@ -95,6 +97,9 @@ func (b *batchWriter) write(bufs [][]byte, addrs []*net.UDPAddr, segment bool) e
 		}
 		return nil
 	}
+	if rstream.Perf6 && !segment {
+		b.counts.LossBypass += uint64(len(bufs))
+	}
 	if !segment || b.noGSO {
 		return b.send(bufs, addrs, false)
 	}
@@ -105,6 +110,9 @@ func (b *batchWriter) write(bufs [][]byte, addrs []*net.UDPAddr, segment bool) e
 		err2 := b.send(bufs, addrs, false)
 		if err2 == nil {
 			b.noGSO, b.refused = true, err // the plain messages went: it was the segmentation
+			if rstream.Perf6 {
+				b.counts.Refusals++
+			}
 		}
 		return err2
 	}
@@ -116,6 +124,20 @@ func (b *batchWriter) takeRefusal() error {
 	err := b.refused
 	b.refused = nil
 	return err
+}
+
+func (b *batchWriter) totals() rstream.BatchCounts {
+	t := b.counts
+	for _, child := range b.per {
+		v := child.totals()
+		t.Messages += v.Messages
+		t.Datagrams += v.Datagrams
+		t.Groups += v.Groups
+		t.Segments += v.Segments
+		t.Refusals += v.Refusals
+		t.LossBypass += v.LossBypass
+	}
+	return t
 }
 
 func (b *batchWriter) send(bufs [][]byte, addrs []*net.UDPAddr, gso bool) error {
@@ -158,6 +180,17 @@ func (b *batchWriter) send(bufs [][]byte, addrs []*net.UDPAddr, gso bool) error 
 		if err != nil {
 			clear(b.msgs)
 			return err
+		}
+		if rstream.Perf6 {
+			for _, m := range ms[:n] {
+				k := uint64(len(m.Buffers))
+				b.counts.Messages++
+				b.counts.Datagrams += k
+				if k > 1 {
+					b.counts.Groups++
+					b.counts.Segments += k
+				}
+			}
 		}
 		ms = ms[n:]
 	}

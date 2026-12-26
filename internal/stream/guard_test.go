@@ -1,0 +1,84 @@
+package stream
+
+import (
+	"testing"
+	"time"
+
+	"github.com/AFK-in-RL/tsubasa/internal/cc"
+)
+
+func TestGuardEvidence(t *testing.T) {
+	var a, b sendGuard
+	now := time.Unix(10, 0)
+	v := cc.View{Mode: "startup", SRTT: 250 * time.Millisecond}
+	a.observe(now, v, 0, 0)
+	b.observe(now, v, 0, 0)
+	var repairs, sent uint64
+	step := func(bytes, lost, repair uint64) {
+		now = now.Add(v.SRTT)
+		v.Delivered += bytes
+		v.Fated += 4000
+		v.Lost += lost
+		sent += 5000000
+		repairs += repair
+		a.observe(now, v, repairs, sent)
+	}
+	step(40000000, 0, 0)
+	if a.limit(v) != initialBudget {
+		t.Fatal("isolated spike grew budget")
+	}
+	step(1000000, 0, 0)
+	if a.limit(v) != initialBudget/2 {
+		t.Fatal("startup did not taper", a)
+	}
+	v.Filled, v.Mode, v.Bandwidth = true, "probe-bw", initialBudget
+	for i := 0; i < 4; i++ {
+		step(5000000, 0, 0)
+	}
+	if a.budget <= initialBudget || a.limit(v) != 0 || b.limit(v) != initialBudget {
+		t.Fatal("release or isolation", a, b)
+	}
+	v.Bandwidth = 3 * initialBudget
+	if a.limit(v) == 0 {
+		t.Fatal("unverified peak after release")
+	}
+	before := a.budget
+	step(5000000, 400, 0)
+	step(5000000, 0, 900000)
+	if a.budget != before {
+		t.Fatal("one signal alone caused backoff")
+	}
+	step(2500000, 400, 900000)
+	if a.budget >= before || a.released {
+		t.Fatal("no backoff under repair pressure")
+	}
+	v.Delivered = 0
+	a.observe(now, v, repairs, sent)
+	if a.budget != initialBudget || a.confirmed != 0 {
+		t.Fatal("old path measurements carried over")
+	}
+}
+
+func TestGuardWindowAndReset(t *testing.T) {
+	c := newConn(Config{Client: true})
+	c.pv.SRTT = longPath
+	s := newStream(c, 1, "", true)
+	c.turn = []*Stream{s}
+	now := time.Now()
+	s.consumed, s.recvHigh, s.recvNext = 512<<10, 512<<10, 512<<10
+	c.connRecvd = s.consumed
+	c.queueWindowUpdates(now)
+	if s.said != s.consumed || len(c.ctrl) != 1 || s.recvMax > s.consumed+c.cfg.StreamWindow {
+		t.Fatal("no timely bounded credit")
+	}
+	c.queueWindowUpdates(now)
+	if len(c.ctrl) != 1 {
+		t.Fatal("idle stream renewed credit")
+	}
+	s.sendQ.push([]byte("queued"))
+	s.Abort()
+	c.queueWindowUpdates(now)
+	if !s.resetSent || s.sendQ.len() != 0 || c.ctrl[len(c.ctrl)-1].typ != fReset {
+		t.Fatal("abort failed to release queued bytes or notify peer")
+	}
+}

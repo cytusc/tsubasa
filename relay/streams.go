@@ -120,10 +120,15 @@ func (s *Server) newServerStreams(ctx context.Context, k streamKey, ss *serverSe
 		if st.batch != nil {
 			sendBatch = func(pkts [][]byte, filler []bool) error { return s.sendStreamBatch(st, token, pkts, filler) }
 		}
+		var stats func() rstream.BatchCounts
+		if rstream.Perf6 && st.batch != nil {
+			stats = st.batch.totals
+		}
 		st.conn = rstream.New(rstream.Config{
 			Client:       false,
 			Send:         func(p []byte, filler bool) error { return s.sendStream(st, token, p, filler) },
 			SendBatch:    sendBatch,
+			BatchStats:   stats,
 			MaxPacket:    func() int { return st.cur.Load().link.MaxStreamPayload() },
 			Overhead:     ss.link.StreamOverhead(),
 			Path:         func() *cc.Estimator { return st.path.of(st.cur.Load().link) },
