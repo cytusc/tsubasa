@@ -19,6 +19,18 @@ Looking for a VPN client for your computer rather than these building blocks?
 **[yamabiko](https://github.com/AFK-in-RL/yamabiko)** is built on tsubasa and adds a network
 adapter, split routing and a desktop panel.
 
+## One-command Linux server install (AMD64 and ARM64)
+
+For a new Yamabiko endpoint on a systemd host with TUN, curl, iproute2, iptables and an updated Python 3, run this in an empty directory. Use a [TSUI release](https://github.com/cytusc/tsui/releases/latest) containing `tsui-install.pyz`.
+
+```sh
+curl -fsSLO https://github.com/cytusc/tsui/releases/latest/download/tsui-install.pyz && sudo python3 -I tsui-install.pyz tsubasa
+```
+
+Enter the public hostname or IP. The installer generates a random key, enables and starts `tsubasa-tun.service` with forwarding and NAT, and leaves firewall access to UDP 15300 to the administrator. Read the private link with `sudo cat /etc/tsubasa/node.txt`. Keep it out of logs and issue reports. Existing installations are left untouched.
+
+## Choosing the transport role
+
 > [!IMPORTANT]
 > **For speed, TCP has to go as streams, and that takes two things at once:
 > [yamabiko](https://github.com/AFK-in-RL/yamabiko) at your end, and `tsubasa-tun` started

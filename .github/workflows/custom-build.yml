@@ -2,6 +2,7 @@ name: Custom kernel candidate
 on:
   push:
     branches: [dev]
+    tags: ['v*-perf.*']
   workflow_dispatch:
     inputs:
       version:
@@ -14,7 +15,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      VERSION: ${{ inputs.version || '312.25-perf.3' }}
+      VERSION: ${{ inputs.version || '313.05-perf.1' }}
       GOFLAGS: -mod=readonly -pgo=off
       TSUI_CORE_ONLY: '1'
     steps:
@@ -28,6 +29,7 @@ jobs:
           cache-dependency-path: tsubasa/go.sum
       - run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(-perf\.[0-9]+)$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "v$VERSION"; fi
           test "${VERSION%-perf.*}" = "$(cat tsubasa/upstream.version)"
 
       - working-directory: tsubasa
@@ -41,5 +43,33 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: tsubasa-${{ env.VERSION }}
-          path: tsubasa/dist/
+          path: |
+            tsubasa/dist/tsubasa-${{ env.VERSION }}-linux-amd64.tar.gz
+            tsubasa/dist/tsubasa-${{ env.VERSION }}-linux-arm64.tar.gz
+            tsubasa/dist/SHA256SUMS-${{ env.VERSION }}
+            tsubasa/dist/commits.txt
           if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -Fx "source=$GITHUB_SHA" commits.txt
+          sha256sum -c "SHA256SUMS-$version"
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Tsubasa $GITHUB_REF_NAME" \
+            --notes "基于上游 v${version%-perf.*} 的自编译性能版。供 Linux AMD64 和 ARM64 使用，配套同版本 Yamabiko。提交与校验信息见附件。" \
+            "tsubasa-$version-linux-amd64.tar.gz" "tsubasa-$version-linux-arm64.tar.gz" \
+            "SHA256SUMS-$version" commits.txt

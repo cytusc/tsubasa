@@ -10,7 +10,7 @@ an `/etc/tsubasa/*.env` file (so the PSK never sits in the unit or in `ps`).
 sudo install -m755 tsubasa-server /usr/local/bin/   # or -middle / -tun
 # 2. config dir + env file (chmod 600 — it holds the PSK)
 sudo install -d -m755 /etc/tsubasa
-sudo install -m600 deploy/systemd/server.env.example /etc/tsubasa/server.env
+sudo test -e /etc/tsubasa/server.env || sudo install -m600 deploy/systemd/server.env.example /etc/tsubasa/server.env
 sudoedit /etc/tsubasa/server.env        # set TSUBASA_PASSWORD + TSUBASA_FLAGS
 # 3. unit
 sudo install -m644 deploy/systemd/tsubasa-server.service /etc/systemd/system/
@@ -22,7 +22,12 @@ journalctl -u tsubasa-server -f
 ```
 
 Same pattern for `tsubasa-middle` (uses `middle.env`) and `tsubasa-tun` (`tun.env`).
-A unit is not replaced with the program: when upgrading, install both.
+
+## Upgrade and rollback
+
+Check the release checksum and CPU architecture before installing. Record the running version and save the current binary, unit and environment file in a root-only backup directory. Keep the existing environment file private and unchanged.
+
+Replace the binary and unit for the installed role, run `sudo systemctl daemon-reload`, then restart that unit. Check `systemctl is-active` and verify an actual client connection. If either fails, restore the previous binary and unit together, reload systemd and restart the original service. Restore the environment file only if it was changed.
 
 ### Config file instead of a flag string
 

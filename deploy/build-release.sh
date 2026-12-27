@@ -71,6 +71,7 @@ third_party_licenses() {
 }
 
 mkdir -p dist
+archives=()
 for target in "${targets[@]}"; do
 	os=${target%/*}
 	arch=${target#*/}
@@ -114,9 +115,11 @@ for target in "${targets[@]}"; do
 	fi
 	cp LICENSE NOTICE README.md README.ja.md CHANGELOG.md THREAT-MODEL.md PROTOCOL.md "$out/"
 	# The README links to these.
-	mkdir -p "$out/docs"
-	cp docs/*.md "$out/docs/"
-	cp -r deploy "$out/deploy"
+	mkdir -p "$out/docs" "$out/deploy/systemd"
+	cp docs/how-it-works.md docs/setups.md "$out/docs/"
+	cp deploy/build-linux.sh deploy/build-release.sh deploy/{exit,peers,server}.toml.example "$out/deploy/"
+	cp deploy/systemd/README.md deploy/systemd/{middle,server,tun}.env.example \
+		deploy/systemd/tsubasa-{middle,server,tun}.service "$out/deploy/systemd/"
 	# Fixed order, owner, times and modes, and no timestamp in the gzip header:
 	# the archive depends on its contents alone. A zip the same way, written by
 	# packaging/zipdir: names in order, one time, fixed modes, no extra fields.
@@ -136,10 +139,10 @@ for target in "${targets[@]}"; do
 		ext_out=tar.gz
 	fi
 	rm -rf "$out"
+	archives+=("${name}.${ext_out}")
 	echo "built dist/${name}.${ext_out}"
 done
 
-shopt -s nullglob
-(cd dist && sha256sum "tsubasa-${version}-"*.tar.gz "tsubasa-${version}-"*.zip > "SHA256SUMS-${version}")
+(cd dist && sha256sum "${archives[@]}" > "SHA256SUMS-${version}")
 echo
 cat "dist/SHA256SUMS-${version}"

@@ -1,5 +1,7 @@
 # 家里云 perf.9 独立试用
 
+> 以下为已归档的 perf.9 试验记录。正式部署请使用发布包内的 [systemd 指南](../systemd/README.md)。
+
 两个内核源码均使用 cytusc 下的 perf/v310.34-perf.9 分支。将 yamabiko 和 tsubasa 放在同一父目录。在父目录使用 Go 1.27.3 编译。
 
 ```bash
