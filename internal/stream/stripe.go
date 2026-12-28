@@ -315,6 +315,7 @@ type stripe struct {
 	ahead  bool
 	uncut  bool // its packets are coded whole, not in halves: a repair has room for the longest
 
+	compact bool      // cap this stripe at half size, decided when it opens
 	brief   bool      // holds datagrams (brief.go), and the rest is for those
 	began   time.Time // when its first packet, its sop, went
 	longest int       // its longest packet
@@ -433,6 +434,7 @@ func member(frames []sentFrame) (is, must bool) {
 func (c *Conn) stripeAdd(s *stripe, p *sentPacket, b []byte, own int, must, brief bool) {
 	if s == nil {
 		s = &stripe{first: p.pn, on: c.lane, brief: brief, began: p.at}
+		s.compact = !brief && c.compactFEC(s.on)
 		c.stripes = append(c.stripes, s)
 		if brief {
 			c.briefs = append(c.briefs, s)
@@ -479,8 +481,28 @@ func (c *Conn) stripeAdd(s *stripe, p *sentPacket, b []byte, own int, must, brie
 
 // stripeSize is how many packets a stripe is closed at: those of a round
 // trip at the rate the path carries, within stripeMin and stripeMax.
-func (c *Conn) stripeSize() int {
-	return min(max(c.pv.BDP/c.pv.MSS, stripeMin), stripeMax)
+func (c *Conn) stripeSize(s *stripe) int {
+	if s.brief {
+		return stripeMax
+	}
+	n := min(max(c.pv.BDP/c.pv.MSS, stripeMin), stripeMax)
+	if s.compact && n > stripeMax/2 {
+		return stripeMax / 2
+	}
+	return n
+}
+
+func (c *Conn) compactFEC(l *lane) bool {
+	return enabled.adaptiveFEC && !c.cfg.Client && l.lossyBulk()
+}
+
+// Check the stripe's own path. Require sustained loss below capacity and
+// recent loss too, so a recovered path can use full stripes again.
+func (l *lane) lossyBulk() bool {
+	v := &l.pv
+	return v.SRTT >= longPath && v.LossKnown && v.LossBelow >= .05 &&
+		v.Fated >= 1024 && float64(v.Lost) >= .06*float64(v.Fated) &&
+		l.loss.seen >= lossSpan && l.loss.share >= .05
 }
 
 // stripeFull closes the open stripe when it has its count of packets, or
@@ -491,10 +513,7 @@ func (c *Conn) stripeFull(now time.Time) {
 		if s == nil {
 			continue
 		}
-		most := c.stripeSize()
-		if s.brief {
-			most = stripeMax
-		}
+		most := c.stripeSize(s)
 		if len(s.members) >= most || c.pn+1-s.first >= maxStripeSpan {
 			c.openClose(s, now)
 		}

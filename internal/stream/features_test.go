@@ -5,9 +5,10 @@ import "testing"
 
 func TestFeatureIsolation(t *testing.T) {
 	for raw, want := range map[string]features{
-		"":                         {true, true, true, true, true},
-		"yield, history":           {true, true, false, true, false},
-		"guard,credit,interactive": {false, false, true, false, true},
+		"":                         {true, true, true, true, true, true},
+		"yield, history":           {true, true, false, true, false, true},
+		"guard,credit,interactive": {false, false, true, false, true, true},
+		"adaptive-fec":             {true, true, true, true, true, false},
 		"all":                      {},
 	} {
 		if got, err := parseFeatures(raw); err != nil || got != want {

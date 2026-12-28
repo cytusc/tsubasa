@@ -51,6 +51,10 @@ bash <(wget -qO- https://raw.githubusercontent.com/cytusc/tsui/main/install.sh) 
 
 传输协议、隧道程序和基础实现源自 AFK-in-RL。此 Fork 调整了高负载下的短流调度、发送窗口保护和 Linux 批量收发统计。实际效果受 CPU、丢包、排队和并发影响。上游文档中的性能数据对应其测试环境，不能直接代表本构建的表现。
 
+从 `v313.05-perf.4` 起默认启用服务端自适应 FEC。路径的平滑 RTT 至少为 120 ms、至少 1024 个包已有收发结果且累计丢包率达到 6% 后，服务端还会检查低于链路容量时的丢包率和近期丢包率。两者都达到 5%，且近期估计已积累 512 个包，才把普通纠错分组的上限从 256 包降到 128 包。条件不再满足时恢复原有规则。客户端发送和数据报分组沿用原有逻辑。
+
+对照测试时，给服务端进程设置 `TSU_DISABLE=adaptive-fec` 并重启即可关闭自适应分组，原有纠错继续工作。已有禁用项可用逗号追加。此选项适用于包含该改动的构建，`v313.05-perf.3` 不识别它。
+
 `vX.Y-perf.N` 表示基于上游 `vX.Y` 的第 `N` 个自编译版本。以 `v313.05-perf.3` 为例，可对照[上游基线](https://github.com/AFK-in-RL/tsubasa/tree/14fe23b6c97e052e3ea99b532b4bebc17daf7b01)和[本仓库发布源码](https://github.com/cytusc/tsubasa/tree/v313.05-perf.3)。
 
 - 性能版开发在 [dev](https://github.com/cytusc/tsubasa/tree/dev)，正式构建以对应标签为准。见[构建工作流](https://github.com/cytusc/tsubasa/blob/dev/.github/workflows/custom-build.yml)和[版本对应表](https://github.com/cytusc/tsui/blob/main/docs/kernel-channels.md)。

@@ -9,11 +9,11 @@ import (
 
 // Process-wide and immutable after init. No environment reads on the send path.
 type features struct {
-	guard, interactive, yield, earlyCredit, deferredHistory bool
+	guard, interactive, yield, earlyCredit, deferredHistory, adaptiveFEC bool
 }
 
 func parseFeatures(disabled string) (features, error) {
-	f := features{true, true, true, true, true}
+	f := features{true, true, true, true, true, true}
 	for _, name := range strings.Split(disabled, ",") {
 		switch strings.TrimSpace(name) {
 		case "":
@@ -27,6 +27,8 @@ func parseFeatures(disabled string) (features, error) {
 			f.earlyCredit = false
 		case "history":
 			f.deferredHistory = false
+		case "adaptive-fec":
+			f.adaptiveFEC = false
 		case "all":
 			f = features{}
 		default:
